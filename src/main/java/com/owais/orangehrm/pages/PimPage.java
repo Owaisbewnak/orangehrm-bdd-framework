@@ -143,17 +143,7 @@ public class PimPage extends BasePage {
      * shows "(1) Record Found" on screen while that wait timed out.
      */
     private void waitForSearchResults() {
-        try {
-            WaitUtils.waitForAnyVisible(driver, RECORDS_FOUND_OR_NONE, 60);
-        } catch (org.openqa.selenium.TimeoutException firstTimeout) {
-            // One re-submit: the demo's search request intermittently
-            // stalls past 60s (local runs 2026-12-03/04/05 and CI
-            // Run #3 all hit this while manual searches returned in
-            // 1-2s). A second Search click re-issues the request
-            // instead of failing the scenario on one stalled call.
-            click(SEARCH_BUTTON);
-            WaitUtils.waitForAnyVisible(driver, RECORDS_FOUND_OR_NONE, 60);
-        }
+        WaitUtils.waitForAnyVisible(driver, RECORDS_FOUND_OR_NONE, 60);
     }
 
     public String getRecordsFoundText() {

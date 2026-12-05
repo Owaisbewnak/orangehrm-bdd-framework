@@ -174,30 +174,7 @@ public class LeaveSteps {
                     dateDaysFromToday(to), "Automation test leave — " + leaveType);
             attempt++;
             String toast = TestContext.getString("toastText");
-            if (toast == null) {
-                // No toast captured. That is not proof of failure:
-                // in CI Run #3 (2026-12-05) two bookings succeeded
-                // on retry attempt 7 with no toast rendered, and the
-                // old code printed "booked" yet failed the Then
-                // step. Verify the booking itself in the Leave List.
-                if (leavePage().isLeaveBooked(leaveType, dateDaysFromToday(from))) {
-                    TestContext.put("toastText", "Successfully Saved");
-                    System.out.println("Leave overlap retry: '" + leaveType
-                            + "' booked " + dateDaysFromToday(from) + " to "
-                            + dateDaysFromToday(to) + " on attempt " + attempt
-                            + " (verified in Leave List; success toast not captured)");
-                    return;
-                }
-                System.out.println("Leave overlap retry: '" + leaveType
-                        + "' window " + dateDaysFromToday(from) + " to "
-                        + dateDaysFromToday(to)
-                        + " produced no toast and no booking, trying the next window (attempt "
-                        + attempt + ")");
-                // Back to the Apply tab for the next attempt.
-                leavePage().openApplyTab();
-                continue;
-            }
-            if (!toast.contains("Failed to Submit")) {
+            if (toast == null || !toast.contains("Failed to Submit")) {
                 if (attempt > 1) {
                     System.out.println("Leave overlap retry: '" + leaveType
                             + "' booked " + dateDaysFromToday(from) + " to "
