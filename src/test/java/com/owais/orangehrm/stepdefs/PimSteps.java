@@ -76,6 +76,28 @@ public class PimSteps {
         pimPage().searchEmployeeByName(fullName);
     }
 
+    // Self-contained search (2026-11-30): reads the generated unique name
+    // stored in TestContext by the add-employee step in the same scenario,
+    // so the search never depends on shared demo data. The name is
+    // first "AutoXXX" + last "TestYYY" (no middle name), so the
+    // autocomplete matches it exactly.
+    @And("I search for the employee I just added")
+    public void iSearchForTheEmployeeIJustAdded() {
+        String fullName = TestContext.getString("fullName");
+        Assert.assertNotNull(fullName,
+                "No employee name was stored — run the add-employee step first");
+        pimPage().searchEmployeeByName(fullName);
+    }
+
+    @Then("the search results should contain the employee I just added")
+    public void theSearchResultsShouldContainTheEmployeeIJustAdded() {
+        String fullName = TestContext.getString("fullName");
+        Assert.assertNotNull(fullName,
+                "No employee name was stored — run the add-employee step first");
+        Assert.assertTrue(pimPage().isEmployeeInResults(fullName),
+                "Employee '" + fullName + "' was not found in the search results");
+    }
+
     @And("I search for a non-existent employee {string}")
     public void iSearchForANonExistentEmployee(String name) {
         pimPage().searchEmployeeByNameNoAutocomplete(name);

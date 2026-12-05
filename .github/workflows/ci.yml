@@ -31,9 +31,18 @@ jobs:
       - name: Run regression suite
         run: mvn -B clean test -Dheadless=true -Dbrowser=chrome
 
+      # Fully-qualified plugin coordinates, not the "allure:" prefix:
+      # in CI Run #2 the prefix form failed with "No plugin found for
+      # prefix 'allure'" (io.qameta.allure is not a default Maven plugin
+      # group, so the shorthand cannot be mapped on a clean runner).
+      # The full coordinate bypasses prefix resolution. The report is
+      # not a test gate, so a report hiccup must not turn a green test
+      # run red — the raw allure-results artifact is uploaded below
+      # either way.
       - name: Generate Allure report
         if: always()
-        run: mvn -B allure:report
+        continue-on-error: true
+        run: mvn -B io.qameta.allure:allure-maven:2.15.0:report
 
       - name: Upload test reports
         if: always()

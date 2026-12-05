@@ -18,9 +18,9 @@ import java.util.stream.Collectors;
  * "manda user", ...), so an entitlement added yesterday for one employee
  * never covers today's employee and the Apply page shows
  * "No Leave Types with Leave Balance". This page adds a fresh entitlement
- * for whoever is logged in <i>right now</i> — the name is read from the
- * Dashboard top-right dropdown at run time, never hard-coded — so the
- * Apply Leave scenario can run in the same session.</p>
+ * for whoever is logged in <i>right now</i> — identified exactly from
+ * My Info (full name + Employee Id, see MyInfoPage), never hard-coded —
+ * so the Apply Leave scenario can run in the same session.</p>
  *
  * <p>Form fields, in order (OrangeHRM 5.9, Leave &gt; Entitlements &gt;
  * Add Entitlement): Employee Name (autocomplete, placeholder
@@ -72,64 +72,189 @@ public class EntitlementPage extends BasePage {
     }
 
     /**
-     * Types the name and picks the autocomplete suggestion.
-     * The Dashboard name is often the short form ("Duane Cross") while the
-     * employee record is the full form ("Duane Melvin Cross"), so match on
-     * first + last name, not on an exact string.
+     * Picks the logged-in employee in the autocomplete, identified
+     * exactly by the My Info identity (see MyInfoPage).
+     *
+     * <p>Why not the Dashboard name: it is only first + last, and the
+     * demo holds several near-identical records. Live evidence
+     * 2026-12-03: the Admin login displays "John Doe" but My Info
+     * shows John / Mike / Doe, Employee Id 55555. Typing "John Doe"
+     * here listed "John Doe", "John Mike Doe", "John Doe",
+     * "John M Doe", "John Doe K" — the old exact-match pass clicked
+     * the first "John Doe", a different employee, so the entitlement
+     * balance landed on that record and all 4 Apply Leave scenarios
+     * failed with "No Leave Types with Leave Balance". Typing the
+     * Employee Id "55555" returned exactly one option,
+     * "John Mike Doe", and typing "John Mike" did too. So: search by
+     * Employee Id first (unambiguous), fall back to first + last with
+     * an exact full-name match, and fail fast — listing the options —
+     * if the exact employee cannot be identified. Never click a
+     * "No Records Found" entry or a same-short-name stranger.</p>
      */
-    public void selectEmployee(String fullName) {
-        type(EMPLOYEE_INPUT, fullName);
-        List<WebElement> options = WaitUtils.waitForAllVisible(driver, DROPDOWN_OPTION);
-        String[] tokens = fullName.trim().split("\\s+");
-        String first = tokens[0].toLowerCase();
-        String last = tokens[tokens.length - 1].toLowerCase();
-        for (WebElement option : options) {
-            String text = option.getText();
-            if (text.equalsIgnoreCase(fullName)
-                    || (text.toLowerCase().contains(first) && text.toLowerCase().contains(last))) {
-                option.click();
+    public void selectEmployee(MyInfoPage.Identity identity) {
+        if (!identity.employeeId.isBlank()) {
+            type(EMPLOYEE_INPUT, identity.employeeId);
+            List<WebElement> byId = pollForExactOptions(identity.fullName(), 60);
+            if (byId.size() == 1) {
+                clickOption(byId.get(0), identity.fullName());
                 return;
             }
+            if (byId.size() > 1) {
+                throw new IllegalArgumentException("Employee '" + identity.fullName()
+                        + "' (Id " + identity.employeeId + ") matched " + byId.size()
+                        + " identical autocomplete options — cannot tell them apart");
+            }
+            // No exact match by Id (e.g. the Id search returned other
+            // records) — fall through to the name search below.
         }
-        if (options.size() == 1) {
-            options.get(0).click();
+        type(EMPLOYEE_INPUT, identity.searchName());
+        List<WebElement> exact = pollForExactOptions(identity.fullName(), 60);
+        if (exact.size() == 1) {
+            clickOption(exact.get(0), identity.fullName());
             return;
         }
-        String available = options.stream().map(WebElement::getText).collect(Collectors.joining(", "));
+        String available = lastSeenOptionTexts.stream().collect(Collectors.joining(", "));
+        if (exact.size() > 1) {
+            throw new IllegalArgumentException("Employee '" + identity.fullName()
+                    + "' (Id " + identity.employeeId + ") matched " + exact.size()
+                    + " identical autocomplete options — cannot tell them apart, options were: "
+                    + available);
+        }
         throw new IllegalArgumentException(
-                "Employee '" + fullName + "' not found in autocomplete, options were: " + available);
+                "Employee '" + identity.fullName() + "' (Id " + identity.employeeId
+                        + ") not found in autocomplete, options were: " + available);
+    }
+
+    // Real option texts from the most recent poll, for error messages.
+    private List<String> lastSeenOptionTexts = List.of();
+
+    /**
+     * Polls the autocomplete until the exact employee option appears,
+     * instead of snapshotting the dropdown once. The dropdown first
+     * shows a "Searching...." placeholder span while the employee
+     * search runs, and a visibility-of-all wait returns on that
+     * placeholder before the real options arrive — the same race
+     * that failed PIM Search on 2026-12-04 (live check: real option
+     * ~3s after typing). A snapshot here found no exact match and
+     * failed the Leave setup even though the employee was about to
+     * appear. This polls for up to {@code seconds}, ignoring the
+     * placeholder, and returns every displayed option whose text
+     * exactly matches {@code fullName} (usually one). A displayed
+     * "No Records Found" entry ends the poll early — that query
+     * will never produce the employee.
+     */
+    private List<WebElement> pollForExactOptions(String fullName, int seconds) {
+        long deadline = System.currentTimeMillis() + seconds * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            List<WebElement> exact = new java.util.ArrayList<>();
+            List<String> seen = new java.util.ArrayList<>();
+            boolean noRecords = false;
+            for (WebElement option : driver.findElements(DROPDOWN_OPTION)) {
+                try {
+                    if (!option.isDisplayed()) {
+                        continue;
+                    }
+                    String text = option.getText().trim();
+                    if (text.startsWith("Searching")) {
+                        continue; // placeholder, real options not here yet
+                    }
+                    seen.add(text);
+                    if (text.equalsIgnoreCase(fullName)) {
+                        exact.add(option);
+                    }
+                    if (text.equalsIgnoreCase("No Records Found")) {
+                        noRecords = true;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Dropdown re-rendered; next poll re-finds options.
+                }
+            }
+            lastSeenOptionTexts = seen;
+            if (!exact.isEmpty() || noRecords) {
+                return exact;
+            }
+            sleepQuietly(500);
+        }
+        return List.of();
+    }
+
+    /** Clicks a polled option, re-polling once if it went stale. */
+    private void clickOption(WebElement option, String fullName) {
+        try {
+            option.click();
+        } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+            List<WebElement> again = pollForExactOptions(fullName, 10);
+            if (again.size() == 1) {
+                again.get(0).click();
+                return;
+            }
+            throw stale;
+        }
+    }
+
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Clicks a dropdown and picks the option by its exact visible text. */
     public void selectFromDropdown(By dropdown, String value) {
         click(dropdown);
-        WaitUtils.waitForAllVisible(driver, DROPDOWN_OPTION);
+        // Wait for the exact option, don't snapshot the list once:
+        // a snapshot can catch only the placeholder while the real
+        // options are still rendering (2026-12-04 snapshot races).
         By option = By.xpath("//div[@role='listbox']//span[normalize-space()='" + value + "']");
-        if (driver.findElements(option).isEmpty()) {
+        try {
+            WaitUtils.waitForVisibility(driver, option, 30);
+        } catch (Exception timeout) {
             throw new IllegalArgumentException("Option not found in dropdown: " + value);
         }
         click(option);
     }
 
     /**
-     * Leave Period for the current year, in the demo's own format
-     * (e.g. "2026-01-01 - 2026-31-12" — day 31, month 12, as the site shows it).
-     * Matches on the year + start date, so a different end-date spelling still works.
+     * Leave Period for the current year. The demo renders the same period
+     * in two date formats: "2026-01-01 - 2026-31-12" (live check,
+     * 2026-12-03) and "01-01-2026 - 31-12-2026" (Owais's 2026-12-02 run,
+     * whose exception listed options in dd-MM-yyyy). Match the current
+     * year in either format instead of only the yyyy-first prefix.
      */
     public void selectLeavePeriodForCurrentYear() {
         int year = LocalDate.now().getYear();
         click(LEAVE_PERIOD_DROPDOWN);
-        List<WebElement> options = WaitUtils.waitForAllVisible(driver, DROPDOWN_OPTION);
-        String prefix = year + "-01-01";
-        for (WebElement option : options) {
-            if (option.getText().startsWith(prefix)) {
-                option.click();
-                return;
+        String yearFirst = year + "-01-01";
+        String dayFirst = "01-01-" + year;
+        // Poll for the matching period instead of snapshotting the
+        // option list once (2026-12-04 snapshot races).
+        long deadline = System.currentTimeMillis() + 30_000;
+        List<String> seen = List.of();
+        while (System.currentTimeMillis() < deadline) {
+            List<String> current = new java.util.ArrayList<>();
+            for (WebElement option : driver.findElements(DROPDOWN_OPTION)) {
+                try {
+                    if (!option.isDisplayed()) {
+                        continue;
+                    }
+                    String text = option.getText().trim().replaceAll("\\s+", " ");
+                    current.add(text);
+                    if (text.startsWith(yearFirst) || text.startsWith(dayFirst)
+                            || text.contains(yearFirst) || text.contains(dayFirst)) {
+                        option.click();
+                        return;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Dropdown re-rendered; next poll re-finds options.
+                }
             }
+            seen = current;
+            sleepQuietly(500);
         }
-        String available = options.stream().map(WebElement::getText).collect(Collectors.joining(", "));
         throw new IllegalArgumentException(
-                "Leave period for " + year + " not found, options were: " + available);
+                "Leave period for " + year + " not found, options were: "
+                        + seen.stream().collect(Collectors.joining(", ")));
     }
 
     /** Clicks Confirm if the "Existing Entitlement ... will be updated" dialog appears; otherwise does nothing. */
@@ -146,12 +271,15 @@ public class EntitlementPage extends BasePage {
      * Full setup in one call: open the form, fill it for the given employee,
      * save, confirm an update if asked, and stash the success toast.
      */
-    public void addEntitlement(String employeeName, String leaveType, int days) {
+    public void addEntitlement(MyInfoPage.Identity identity, String leaveType, int days) {
         openAddEntitlementPage();
-        selectEmployee(employeeName);
+        selectEmployee(identity);
         selectFromDropdown(LEAVE_TYPE_DROPDOWN, leaveType);
         selectLeavePeriodForCurrentYear();
         type(ENTITLEMENT_INPUT, String.valueOf(days));
+        // Clear any old toast first: if the save below produces no toast,
+        // the step's assertion must see null, not a stale value.
+        TestContext.remove("entitlementToast");
         click(SAVE_BUTTON);
         handleConfirmIfPresent();
         // The success toast auto-dismisses in a few seconds, so capture it now.

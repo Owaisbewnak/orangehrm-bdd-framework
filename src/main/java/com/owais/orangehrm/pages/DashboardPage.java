@@ -22,7 +22,10 @@ public class DashboardPage extends BasePage {
      */
     public boolean isDashboardDisplayed() {
         try {
-            WaitUtils.waitForVisibility(driver, DASHBOARD_HEADER);
+            // 60s: on 2026-12-03 the dashboard header did not render
+            // within 30s of a successful login on a stalled demo
+            // evening (live check 2026-12-04: ~0.2s when responsive).
+            WaitUtils.waitForVisibility(driver, DASHBOARD_HEADER, 60);
             return true;
         } catch (Exception e) {
             return false;

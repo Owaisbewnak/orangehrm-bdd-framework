@@ -26,15 +26,21 @@ Feature: OrangeHRM Login
     When I submit the login form without entering credentials
     Then I should see a validation error "Required"
 
+  # NOTE (verified live 2026-11-29): do NOT use "admin" / "admin123" here.
+  # The demo treats usernames as case-insensitive, so lowercase "admin"
+  # with the correct password LOGS IN — no "Invalid credentials" banner
+  # ever appears, however long the wait. That example failed in CI Run #2
+  # and in the local 13/17 run (regression.json line 36) for exactly this
+  # reason, not flakiness. Use a wrong password with the lowercase name.
   Scenario Outline: Login with invalid credential combinations
     When I login with username "<username>" and password "<password>"
     Then I should see an error message containing "Invalid credentials"
 
     Examples:
-      | username | password      |
-      | Admin    | Admin         |
-      | admin    | admin123      |
-      | Admin    | admin1234     |
+      | username | password         |
+      | Admin    | Admin            |
+      | admin    | wrongPassword123 |
+      | Admin    | admin1234        |
 
   # WARNING: this scenario locks the shared demo Admin account for a while
   # and must NOT run in the same suite as the other scenarios.

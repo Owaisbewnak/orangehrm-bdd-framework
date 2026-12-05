@@ -48,6 +48,55 @@ public final class WaitUtils {
         return wait(driver).until(ExpectedConditions.visibilityOfAllElementsLocatedBy(locator));
     }
 
+    public static List<WebElement> waitForAllVisible(WebDriver driver, By locator, int seconds) {
+        return wait(driver, seconds).until(ExpectedConditions.visibilityOfAllElementsLocatedBy(locator));
+    }
+
+    /**
+     * Waits until at least one element matching the locator is displayed.
+     * visibilityOfElementLocated only inspects the FIRST match, so when a
+     * page contains a hidden element that also matches (e.g. a template
+     * span), it can time out even though a visible match is on screen —
+     * the 2026-12-03 PIM search failures showed the records text in the
+     * failure screenshot while the wait timed out. This checks them all.
+     */
+    public static WebElement waitForAnyVisible(WebDriver driver, By locator, int seconds) {
+        return wait(driver, seconds).until(d -> {
+            for (WebElement element : d.findElements(locator)) {
+                try {
+                    if (element.isDisplayed()) {
+                        return element;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Re-rendered mid-check; the next poll re-finds them.
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Waits until an input's current value is non-empty. Vue forms on
+     * the demo render their inputs before the record data arrives, so
+     * a visible input can still hold an empty value (My Info identity
+     * read returned all-empty on 2026-12-04).
+     */
+    public static WebElement waitForNonEmptyValue(WebDriver driver, By locator, int seconds) {
+        return wait(driver, seconds).until(d -> {
+            for (WebElement element : d.findElements(locator)) {
+                try {
+                    String value = element.getAttribute("value");
+                    if (value != null && !value.isBlank()) {
+                        return element;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Re-rendered mid-check; the next poll re-finds it.
+                }
+            }
+            return null;
+        });
+    }
+
     public static boolean waitForInvisibility(WebDriver driver, By locator) {
         return wait(driver).until(ExpectedConditions.invisibilityOfElementLocated(locator));
     }

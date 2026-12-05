@@ -6,6 +6,7 @@ import org.openqa.selenium.By;
 import org.openqa.selenium.Keys;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
 import java.util.List;
 
@@ -13,6 +14,7 @@ import java.util.List;
 public class LeavePage extends BasePage {
 
     private static final By APPLY_TAB = By.xpath("//a[text()='Apply']");
+    private static final By LEAVE_LIST_TAB = By.xpath("//a[text()='Leave List']");
     private static final By LEAVE_TYPE_DROPDOWN = By.xpath("(//div[contains(@class,'oxd-select-text-input')])[1]");
     private static final By DROPDOWN_OPTION = By.cssSelector("div[role='listbox'] span");
     private static final By DATE_INPUTS = By.xpath("//input[@placeholder='yyyy-dd-mm']");
@@ -41,21 +43,100 @@ public class LeavePage extends BasePage {
         }
     }
 
+    /**
+     * Go to the Leave List from inside the Leave module via the top-menu
+     * "Leave List" tab. Do NOT use DashboardPage.goToLeave() here: after
+     * the entitlement setup the browser is already on a "/leave/" page
+     * (Entitlements), so goToLeave()'s wait for the URL to contain
+     * "/leave/" passes instantly and its left-menu click does not leave
+     * the Entitlements page — all 4 Leave scenarios failed at this step
+     * in the 2026-11-27 local run (5/17) with the Entitlements page
+     * still showing in every failure screenshot.
+     */
+    public void openLeaveList() {
+        click(LEAVE_LIST_TAB);
+        WaitUtils.waitForVisibility(driver, LEAVE_LIST_HEADER);
+    }
+
     public void openApplyTab() {
         click(APPLY_TAB);
         WaitUtils.waitForVisibility(driver, LEAVE_TYPE_DROPDOWN);
     }
 
+    /**
+     * Whether the Apply form offers this leave type — i.e. the
+     * logged-in employee actually has balance for it. When there is
+     * no balance the page shows "No Leave Types with Leave Balance"
+     * and the dropdown is not usable, so check that message first
+     * instead of timing out on a click. Used by the entitlement
+     * Given step to verify the setup landed on the right employee
+     * before the scenario proceeds (2026-12-03: the entitlement had
+     * gone to a same-short-name record and all 4 Leave scenarios
+     * failed later at selectLeaveType with no such check).
+     */
+    public boolean isLeaveTypeAvailable(String leaveType) {
+        if (isPresent(By.xpath("//*[contains(text(),'No Leave Types with Leave Balance')]"))) {
+            return false;
+        }
+        try {
+            WaitUtils.waitForClickable(driver, LEAVE_TYPE_DROPDOWN).click();
+        } catch (Exception e) {
+            return false;
+        }
+        // Poll for the exact option instead of snapshotting the
+        // dropdown once: the leave types are fetched when the Apply
+        // form loads, so a snapshot can catch only the placeholder
+        // and report a false "not available" (same snapshot class as
+        // the 2026-12-04 autocomplete races).
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (isPresent(By.xpath("//*[contains(text(),'No Leave Types with Leave Balance')]"))) {
+                return false;
+            }
+            for (WebElement option : driver.findElements(DROPDOWN_OPTION)) {
+                try {
+                    if (option.isDisplayed()
+                            && option.getText().trim().equalsIgnoreCase(leaveType)) {
+                        return true;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Dropdown re-rendered; next poll re-finds options.
+                }
+            }
+            sleepQuietly(500);
+        }
+        return false;
+    }
+
     public void selectLeaveType(String leaveType) {
         click(LEAVE_TYPE_DROPDOWN);
-        WaitUtils.waitForAllVisible(driver, DROPDOWN_OPTION);
-        // Click by locator, not by a WebElement held from the list above —
-        // the dropdown re-renders and that held element goes stale.
+        // Click by locator, not by a WebElement held from a snapshot —
+        // the dropdown re-renders and a held element goes stale. Wait
+        // for the exact option to appear instead of snapshotting the
+        // option list once (see isLeaveTypeAvailable).
         By option = By.xpath("//div[@role='listbox']//span[normalize-space()='" + leaveType + "']");
-        if (driver.findElements(option).isEmpty()) {
-            throw new IllegalArgumentException("Leave type not found in dropdown: " + leaveType);
+        try {
+            WaitUtils.waitForVisibility(driver, option, 30);
+        } catch (Exception timeout) {
+            // List what WAS in the dropdown, so the CI log shows whether
+            // it was empty, Personal-only, or something else entirely.
+            // In CI Run #2 the Vacation case failed here with no such list.
+            String available = driver.findElements(DROPDOWN_OPTION).stream()
+                    .map(WebElement::getText)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalArgumentException(
+                    "Leave type not found in dropdown: " + leaveType
+                            + " (available: " + available + ")");
         }
         click(option);
+    }
+
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Dates in yyyy-dd-MM — the demo site's format (see the "2026-31-12"
@@ -90,6 +171,8 @@ public class LeavePage extends BasePage {
         selectLeaveType(leaveType);
         setDates(fromDate, toDate);
         enterComment(comment);
+        // Clear any old toast first, for the same reason as EntitlementPage.
+        TestContext.remove("toastText");
         submit();
         // The success toast auto-dismisses in a few seconds, so capture it
         // now and stash it for the Then step.
@@ -102,6 +185,26 @@ public class LeavePage extends BasePage {
 
     public String getToastText() {
         return textOf(TOAST);
+    }
+
+    /**
+     * Best-effort wait for the previous toast to go away before a retry
+     * submits again (see LeaveSteps.iApplyForLeave). Without this, the
+     * retry's toast capture can read the STALE "Failed to Submit" toast
+     * from the first attempt — it is still on screen when the second
+     * submit happens — and the step would keep shifting dates even
+     * though the retry actually succeeded. Six seconds is enough: the
+     * toast auto-dismisses in a few seconds, and if it is already gone
+     * (or was never there) this returns immediately.
+     */
+    public void waitForToastToClear() {
+        try {
+            WaitUtils.wait(driver, 6).until(
+                    ExpectedConditions.invisibilityOfElementLocated(TOAST));
+        } catch (Exception e) {
+            // Toast still showing after 6s — proceed anyway; the retry's
+            // own submit replaces it, and the Then step reads the result.
+        }
     }
 
     /** Inline validation message, e.g. "To date should be after From date". */

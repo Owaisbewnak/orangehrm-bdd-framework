@@ -116,9 +116,13 @@ a `-D` system property always wins over the file.
 ## Reports
 
 ```bash
-mvn allure:serve        # Interactive Allure report (needs the Allure CLI download)
-mvn allure:report       # Static report in target/allure-report/
+mvn io.qameta.allure:allure-maven:2.15.0:serve    # Interactive Allure report (needs the Allure CLI download)
+mvn io.qameta.allure:allure-maven:2.15.0:report   # Static report in target/allure-report/
 ```
+
+(Full plugin coordinates, not the `allure:` shorthand — the shorthand fails
+with "No plugin found for prefix 'allure'" on a clean machine/CI runner,
+because `io.qameta.allure` is not one of Maven's default plugin groups.)
 
 - Cucumber HTML: `target/cucumber-reports/regression.html`
 - Surefire/TestNG: `target/surefire-reports/`
@@ -170,6 +174,52 @@ mvn allure:report       # Static report in target/allure-report/
   pages timing out, autocomplete timing out). Since 2026-11-25 both
   runners use `@DataProvider(parallel = false)` and testng.xml uses
   `parallel="none" thread-count="1"`. Slower, but stable on this demo.
+- **CI history.** Run #1 (commit 74f99f5): 10/17 failed. Run #2
+  (commit 54d0446, sequential): 5/17 failed in 298s — Leave valid dates
+  and To-before-From now pass. The remaining 5 were: Leave Outline
+  Personal ("Warning — Failed to Submit", dates 7-9 overlapped the smoke
+  leave 7-10), Leave Outline Vacation ("Leave type not found", entitlement
+  step had passed — cause not proven from the log), one invalid-login
+  example (no error banner in 5s), Add-employee unique name (Personal
+  Details timeout 30s), and Search "Linda Anderson" (autocomplete timeout
+  30s). Since 2026-11-26 the Outline uses 14-16 days so it cannot overlap
+  smoke, toasts are cleared before capture (`TestContext.remove`), and
+  `LeavePage.selectLeaveType` now lists the dropdown options it did find
+  in its error, so the next CI log will show what was actually there.
+- **Local run 2026-11-27 (Run #3 fix, not yet pushed): 5/17 passed in
+  811s.** The 12 failures were diagnosed from the failure screenshots,
+  not guessed: (1) all 4 Leave scenarios were stuck on the Entitlements
+  page — `DashboardPage.goToLeave()` only waits for the URL to contain
+  "/leave/", which is already true on Entitlements, so it never reached
+  Leave List. Since 2026-11-27 the "I navigate to the Leave module" step
+  uses `LeavePage.openLeaveList()`, which clicks the top-menu "Leave
+  List" tab. (2) all 4 Add-employee scenarios failed with
+  `ElementClickInterceptedException` on Save, with the Add Employee
+  form stuck on a loading spinner in every screenshot — so
+  `BasePage.click(By)` now also retries on click-intercepted, pausing
+  1s between attempts, like the existing stale-element retry.
+  Not yet fixed from this run: Login error banner (5s wait, 3 failures),
+  and Search "Linda Anderson" — the 2026-11-27 screenshot shows the
+  autocomplete saying "No Records Found" with 472 records, so she no
+  longer exists in the demo data.
+- **Local runs 2026-11-28 to 2026-11-30: smoke 3/3, regression up to
+  15/17.** The two remaining failure classes were both demo-data
+  problems, verified live on 2026-11-30: the PIM search employee
+  ("John Mike Doe") had been deleted from the shared demo, and a Login
+  failure was a renderer timeout on a slow, blank login page. Fixes:
+  the PIM search scenario is now self-contained — it creates its own
+  employee with a generated unique name and searches for that same
+  employee (`PimSteps`, name stored in `TestContext`) — and
+  `LoginPage.open()` retries the page load once on a timeout. Leave
+  windows are computed from today, so a re-run can be rejected as an
+  overlap ("Warning — Failed to Submit") when the demo's rotating
+  Admin login lands on the same employee twice; since 2026-12-02 the
+  apply step retries a rejected booking on the next free window
+  (forward steps of window-length + 1 day, then a scan of the
+  remaining month, never ending after 31 Dec — see
+  `LeaveSteps.iApplyForLeave`), so the suite can run twice in a day
+  and in CI straight after a local run. CI Run #3 follows the next
+  green local regression.
 
 ## Author
 

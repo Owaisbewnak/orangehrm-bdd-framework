@@ -2,6 +2,7 @@ package com.owais.orangehrm.pages;
 
 import com.owais.orangehrm.utils.WaitUtils;
 import org.openqa.selenium.By;
+import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.FindBy;
@@ -29,7 +30,16 @@ public class LoginPage extends BasePage {
     }
 
     public void open(String baseUrl) {
-        driver.get(baseUrl + "/web/index.php/auth/login");
+        // The shared demo sometimes does not answer the first page load
+        // at all — "Timed out receiving message from renderer: 59.114"
+        // at driver.get() (seen 2026-11-27 and again 2026-11-30, when the
+        // login page stayed blank). One retry, then the wait below fails
+        // honestly if the page still does not load.
+        try {
+            driver.get(baseUrl + "/web/index.php/auth/login");
+        } catch (TimeoutException e) {
+            driver.get(baseUrl + "/web/index.php/auth/login");
+        }
         WaitUtils.waitForVisibility(driver, USERNAME);
     }
 
@@ -47,10 +57,14 @@ public class LoginPage extends BasePage {
         click(loginButton);
     }
 
-    /** Text of the red "Invalid credentials" / "Account locked" banner, or null. */
+    /** Text of the red "Invalid credentials" / "Account locked" banner, or null.
+     * Waits the full explicit wait (30s, not 5s): the banner has been
+     * missed more than once in 5s — CI Run #1, CI Run #2, and the local
+     * 12/17 (2026-11-28) and 14/17 (2026-11-29) runs each lost a different
+     * invalid-credential example to "No error banner was shown". */
     public String getAlertText() {
         try {
-            return WaitUtils.waitForVisibility(driver, ALERT_TEXT, 5).getText();
+            return WaitUtils.waitForVisibility(driver, ALERT_TEXT, 30).getText();
         } catch (Exception e) {
             return null;
         }
