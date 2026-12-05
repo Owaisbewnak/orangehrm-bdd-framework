@@ -174,13 +174,51 @@ public class LeavePage extends BasePage {
         // Clear any old toast first, for the same reason as EntitlementPage.
         TestContext.remove("toastText");
         submit();
-        // The success toast auto-dismisses in a few seconds, so capture it
-        // now and stash it for the Then step.
+        // The success toast auto-dismisses in a few seconds, so capture
+        // it now and stash it for the Then step. Poll briefly for it:
+        // on a successful submit the app navigates to the Leave List
+        // and the toast can render late or not at all in headless CI
+        // (Run #3, 2026-12-05: two bookings succeeded on retry
+        // attempt 7 but no toast was captured in 30s, failing the
+        // Then step). A missing toast is NOT proof of failure — the
+        // retry loop verifies the booking in the Leave List instead.
         try {
-            TestContext.put("toastText", textOf(TOAST));
+            String text = WaitUtils.waitForVisibility(driver, TOAST, 10).getText();
+            if (text != null && !text.isBlank()) {
+                TestContext.put("toastText", text);
+            }
         } catch (Exception e) {
-            // No toast (e.g. validation error) — the Then step handles it.
+            // No toast within 10s (validation error, or a success
+            // whose toast never rendered) — handled by the caller.
         }
+    }
+
+    /**
+     * Verifies a booking really exists: opens the Leave List and
+     * polls for a row showing this leave type starting on fromDate
+     * (dates display as yyyy-dd-mm, same format the form accepts).
+     * This is the deterministic success check the toast cannot be:
+     * toasts auto-dismiss and, in CI Run #3, twice never rendered
+     * for bookings that had actually been created.
+     */
+    public boolean isLeaveBooked(String leaveType, String fromDate) {
+        openLeaveList();
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
+            for (WebElement row : driver.findElements(
+                    By.xpath("//div[contains(@class,'oxd-table-row')]"))) {
+                try {
+                    String text = row.getText();
+                    if (text.contains(leaveType) && text.contains(fromDate)) {
+                        return true;
+                    }
+                } catch (org.openqa.selenium.StaleElementReferenceException stale) {
+                    // Table re-rendered; next poll re-finds rows.
+                }
+            }
+            sleepQuietly(500);
+        }
+        return false;
     }
 
     public String getToastText() {
